@@ -1,0 +1,1 @@
+<svg class="logo" viewBox="0 0 32 32" aria-hidden="true"><rect x="1" y="1" width="30" height="30" rx="7" fill="#14532d"/><ellipse cx="16" cy="18" rx="9" ry="7" fill="#4ade80"/><circle cx="11" cy="11" r="3.5" fill="#4ade80"/><circle cx="21" cy="11" r="3.5" fill="#4ade80"/><circle cx="11" cy="11" r="1.5" fill="#0f172a"/><circle cx="21" cy="11" r="1.5" fill="#0f172a"/></svg>
