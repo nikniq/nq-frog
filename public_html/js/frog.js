@@ -46,7 +46,7 @@
     const ARROWS = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right' };
 
     let state, lanes, players = [], mode = 1, last = 0, running = false, paused = false;
-    let pops = [], parts = [], banner = null, shake = 0, flash = 0;
+    let pops = [], parts = [], rings = [], banner = null, shake = 0, flash = 0, attract = true;
     let muted = localStorage.getItem('frog-muted') === '1';
 
     // ---- sound: tiny WebAudio blips, no assets.
@@ -89,7 +89,7 @@
         state = { level: 1, homes: [null, null, null, null, null], started: performance.now(), fly: null, flyTimer: 4 };
         players = PLAYERS.slice(0, mode).map((p, i) => ({ ...p, idx: i, score: 0, lives: 3, frog: null }));
         if (mode === 1) players[0].col = 6;
-        pops = []; parts = []; shake = 0; flash = 0;
+        pops = []; parts = []; rings = []; shake = 0; flash = 0;
         banner = { text: mode === 2 ? '2 Players · Level 1' : 'Level 1', t: 1.6 };
         buildLevel();
         players.forEach(resetFrog);
@@ -144,6 +144,7 @@
         // Off the river, line the frog back up with the grid it drifted from on a log.
         if (f.row >= 6) f.x = Math.round(f.x / T) * T;
         sfx('hop', p.idx ? 1.25 : 1);
+        f.land = true;
         if (f.row < f.furthest) { f.furthest = f.row; p.score += 10; hud(); }
         if (f.row === 0) reachTop(p);
     }
@@ -196,9 +197,8 @@
     function start(m) {
         newGame(m);
         ov.hidden = true;
-        running = true; paused = false;
+        running = true; paused = false; attract = false;
         last = performance.now();
-        requestAnimationFrame(loop);
     }
 
     // ---- game logic
@@ -284,6 +284,7 @@
             }
         }
         pops = pops.filter(p => (p.t -= dt) > 0);
+        rings = rings.filter(r => (r.t -= dt) > 0);
         parts = parts.filter(p => (p.t -= dt) > 0);
         for (const p of parts) { p.x += p.vx * dt; p.y += p.vy * dt; p.vy += p.g * dt; p.vx *= 0.96; if (!p.g) p.vy *= 0.96; }
         shake = Math.max(0, shake - dt);
@@ -301,6 +302,12 @@
     function updateFrog(p, dt) {
         const f = p.frog;
         if (f.hop > 0) f.hop = Math.max(0, f.hop - dt);
+        if (f.squash > 0) f.squash = Math.max(0, f.squash - dt);
+        if (f.hop === 0 && f.land) {
+            f.land = false; f.squash = 0.12;
+            const water = f.row >= 1 && f.row <= 5;
+            rings.push({ x: f.x + T / 2, y: f.row * T + T / 2, t: 0.5, c: water ? '165 243 252' : '226 232 240', r0: water ? 10 : 8 });
+        }
         if (f.dying) {
             f.dying -= dt;
             if (f.dying <= 0) afterDeath(p);
@@ -465,6 +472,13 @@
 
     function drawVehicle(l, it, y) {
         const right = l.speed > 0, x = it.x + 3, w = it.w - 6, top = y + 7, h = T - 14;
+        // motion streaks behind fast vehicles
+        const sp = Math.abs(l.speed) / T;
+        if (sp > 1.2) {
+            ctx.strokeStyle = `rgb(255 255 255 / ${Math.min(0.25, (sp - 1.2) * 0.15)})`; ctx.lineWidth = 1.5; ctx.lineCap = 'round';
+            const bx = right ? x : x + w, d = right ? -1 : 1;
+            for (const [oy, ln] of [[6, 18], [h / 2, 26], [h - 6, 14]]) { ctx.beginPath(); ctx.moveTo(bx + d * 4, top + oy); ctx.lineTo(bx + d * (4 + ln * sp / 2), top + oy); ctx.stroke(); }
+        }
         // neon underglow
         glow(l.color, 16); ctx.fillStyle = shade(l.color, 0.4); round(x + 2, top + 2, w - 4, h - 4, 10); noGlow();
         // headlight cone (additive)
@@ -573,6 +587,21 @@
             }
         }
 
+        // foam wakes trailing logs and turtles
+        for (const l of lanes) {
+            if (l.row > 5) continue;
+            const y = l.row * T, right = l.speed > 0;
+            for (const it of l.items) {
+                if (l.dive && submerged(it)) continue;
+                const tail = right ? it.x : it.x + it.w, len = right ? -34 : 34;
+                const g = ctx.createLinearGradient(tail, 0, tail + len, 0);
+                g.addColorStop(0, 'rgb(224 242 254 / .35)'); g.addColorStop(1, 'rgb(224 242 254 / 0)');
+                ctx.fillStyle = g;
+                ctx.beginPath(); ctx.moveTo(tail, y + 9); ctx.quadraticCurveTo(tail + len * 0.6, y + T / 2, tail, y + T - 9);
+                ctx.lineTo(tail + len, y + T - 4); ctx.lineTo(tail + len, y + 4); ctx.closePath(); ctx.fill();
+            }
+        }
+
         // lanes
         for (const l of lanes) {
             const y = l.row * T;
@@ -587,8 +616,28 @@
             }
         }
 
+        // landing ripples / dust rings
+        for (const r of rings) {
+            const k = 1 - r.t / 0.5;
+            ctx.strokeStyle = `rgb(${r.c} / ${(1 - k) * 0.6})`; ctx.lineWidth = 2;
+            ctx.beginPath(); ctx.ellipse(r.x, r.y + 6, r.r0 + k * 16, (r.r0 + k * 16) * 0.55, 0, 0, 7); ctx.stroke();
+        }
+
+        // fireflies drifting over the banks
+        ctx.save(); ctx.globalCompositeOperation = 'lighter';
+        for (let i = 0; i < 14; i++) {
+            const band = [0, 6, 12][i % 3];
+            const fx = (i * 83.7 + Math.sin(t * 0.4 + i) * 40 + t * 8 * (i % 2 ? 1 : -1)) % W;
+            const fy = band * T + T / 2 + Math.sin(t * 1.3 + i * 2.1) * 12;
+            const a = (Math.sin(t * 2.2 + i * 1.7) + 1) / 2;
+            const g = ctx.createRadialGradient((fx + W) % W, fy, 0, (fx + W) % W, fy, 7);
+            g.addColorStop(0, `rgb(253 224 71 / ${0.9 * a})`); g.addColorStop(1, 'rgb(253 224 71 / 0)');
+            ctx.fillStyle = g; ctx.fillRect((fx + W) % W - 7, fy - 7, 14, 14);
+        }
+        ctx.restore();
+
         // frogs
-        for (const p of players) {
+        for (const p of attract ? [] : players) {
             const f = p.frog;
             if (!f) continue;
             if (f.dying) {
@@ -601,7 +650,7 @@
             const fy = (f.hop > 0 ? f.fromRow + (f.row - f.fromRow) * k : f.row) * T;
             const lift = Math.sin(k * Math.PI);
             ctx.fillStyle = 'rgb(2 6 23 / .35)'; ctx.beginPath(); ctx.ellipse(fx + T / 2 + 2, fy + T / 2 + 6, 13 - lift * 3, 9 - lift * 2, 0, 0, 7); ctx.fill();
-            const sc = 1 + lift * 0.25;
+            const sc = 1 + lift * 0.25 - (f.squash > 0 ? Math.sin((f.squash / 0.12) * Math.PI) * 0.1 : 0);
             drawFrog(fx - (sc - 1) * T / 2, fy - (sc - 1) * T / 2 - lift * 6, f.dir, p, sc, lift > 0, 14);
             if (mode === 2) { ctx.font = '800 10px Inter, sans-serif'; ctx.textAlign = 'center'; ctx.fillStyle = p.light; ctx.fillText(p.name, fx + T / 2, fy - 2 - lift * 6); }
         }
@@ -660,12 +709,13 @@
     function loop(now) {
         const dt = Math.min(0.05, (now - last) / 1000);
         last = now;
+        // One perpetual loop: the scene keeps moving behind the menu and game-over screens.
         if (!paused) { update(dt); draw(); }
-        if (running) requestAnimationFrame(loop);
-        else draw();
+        requestAnimationFrame(loop);
     }
 
     // Initial attract frame.
     newGame(1);
-    draw();
+    banner = null;
+    requestAnimationFrame(t => { last = t; loop(t); });
 })();

@@ -137,3 +137,59 @@ kbd { background: #e2e8f0; border-radius: 4px; padding: 1px 6px; font-size: .85e
 .dot.p1 { background: #4ade80; box-shadow: 0 0 6px #4ade80; }
 .dot.p2 { background: #38bdf8; box-shadow: 0 0 6px #38bdf8; }
 .dpad button { border-radius: 16px; background: linear-gradient(180deg, #fff, #f1f5f9); }
+
+/* ===================== modern dark theme (overrides above) ===================== */
+:root {
+    --ink: #e2e8f0; --muted: #94a3b8; --bg: #070b16; --card: rgb(15 23 42 / .7); --line: rgb(148 163 184 / .2);
+    --brand: #4ade80; --brand-2: #22c55e; --accent: rgb(74 222 128 / .12); --wrong: #fb7185;
+}
+body {
+    background:
+        radial-gradient(900px 500px at 15% -10%, rgb(34 211 238 / .14), transparent 60%),
+        radial-gradient(800px 500px at 100% 10%, rgb(167 139 250 / .14), transparent 60%),
+        radial-gradient(700px 600px at 50% 110%, rgb(74 222 128 / .10), transparent 60%),
+        var(--bg);
+    background-attachment: fixed;
+}
+a { color: #67e8f9; }
+.nq-strip { background: rgb(2 6 23 / .8); border-bottom: 1px solid var(--line); }
+.topbar { background: rgb(7 11 22 / .7); backdrop-filter: blur(14px) saturate(1.4); -webkit-backdrop-filter: blur(14px) saturate(1.4); border-bottom: 1px solid var(--line); box-shadow: none; }
+.brand span { background: linear-gradient(90deg, #4ade80, #22d3ee); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.brand small { color: var(--muted); -webkit-text-fill-color: var(--muted); }
+.menu nav > a:not(.btn) { color: #cbd5e1; }
+.menu nav > a:not(.btn):hover, .menu nav > a.active { background: rgb(255 255 255 / .07); color: #fff; }
+.btn { background: linear-gradient(135deg, #22c55e, #059669); color: #fff; box-shadow: 0 6px 20px rgb(34 197 94 / .25); transition: transform .15s, box-shadow .15s, filter .15s; }
+.btn:hover { transform: translateY(-1px); box-shadow: 0 10px 28px rgb(34 197 94 / .35); }
+.btn.ghost { box-shadow: none; border-color: var(--line); }
+.panel { background: var(--card); border: 1px solid var(--line); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); box-shadow: 0 20px 50px rgb(0 0 0 / .35); border-radius: 18px; }
+.flash { background: rgb(34 197 94 / .15); color: #86efac; border: 1px solid rgb(34 197 94 / .3); }
+kbd { background: rgb(255 255 255 / .08); color: var(--ink); border: 1px solid var(--line); }
+.form input:not([type=checkbox]) { background: rgb(2 6 23 / .5); color: var(--ink); border-color: var(--line); }
+.form input:focus { outline-color: #22d3ee; }
+.obtn { background: rgb(255 255 255 / .04); color: var(--ink); border-color: var(--line); }
+.obtn:hover { background: rgb(255 255 255 / .08); }
+.footer { background: rgb(2 6 23 / .6); border-top: 1px solid var(--line); }
+
+/* game page */
+.stats { background: rgb(15 23 42 / .7); border: 1px solid var(--line); backdrop-filter: blur(10px); box-shadow: 0 8px 24px rgb(0 0 0 / .3); }
+.stats b { color: #fff; }
+.stage { background: linear-gradient(160deg, rgb(34 211 238 / .35), rgb(167 139 250 / .25) 40%, rgb(74 222 128 / .3)); padding: 2px; border-radius: 18px; box-shadow: 0 30px 80px rgb(0 0 0 / .55), 0 0 60px rgb(34 211 238 / .12); }
+.stage #canvas { border-radius: 16px; }
+.stage .overlay { inset: 2px; border-radius: 16px; }
+.dpad button { background: rgb(15 23 42 / .75); color: #4ade80; border: 1px solid var(--line); box-shadow: 0 6px 18px rgb(0 0 0 / .35); transition: transform .08s, background .15s; }
+.dpad button:active { transform: scale(.94); background: rgb(74 222 128 / .18); }
+.mute { filter: grayscale(.2); }
+
+/* leaderboard */
+.board-table th { color: var(--muted); }
+.board-table td { border-bottom-color: var(--line); }
+.board-table tbody tr { transition: background .15s; }
+.board-table tbody tr:hover { background: rgb(255 255 255 / .03); }
+.board-table tbody tr:nth-child(1) td:first-child::before { content: '🥇 '; }
+.board-table tbody tr:nth-child(2) td:first-child::before { content: '🥈 '; }
+.board-table tbody tr:nth-child(3) td:first-child::before { content: '🥉 '; }
+.board-table tr.me { background: rgb(74 222 128 / .1); box-shadow: inset 3px 0 0 #4ade80; }
+.tabs { background: rgb(255 255 255 / .05); border: 1px solid var(--line); }
+.tabs a.active { background: rgb(74 222 128 / .15); color: #86efac; }
+
+@media (prefers-reduced-motion: reduce) { .btn, .dpad button { transition: none; } }

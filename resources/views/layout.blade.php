@@ -6,7 +6,7 @@
     <meta name="csrf-token" content="{{ csrf_token() }}">
     <title>@yield('title', 'Play') · NQ Frog</title>
     <meta name="description" content="Play Frogger free in your browser — dodge traffic, ride the logs and climb the leaderboard. Part of the nikniq.com games family.">
-    <meta name="theme-color" content="#14532d">
+    <meta name="theme-color" content="#070b16">
     <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect x='1' y='1' width='30' height='30' rx='7' fill='%2314532d'/><text x='16' y='22' text-anchor='middle' font-size='16' font-weight='700' fill='white' font-family='sans-serif'>🐸</text></svg>">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
