@@ -39,6 +39,9 @@ cat <<MENU
 =============================================================
 nq-frog — acting on $REMOTE:~/$REMOTE_APP
 -------------------------------------------------------------
+LOCAL
+10 : TEST: run the test suite locally
+11 : SERVE: run the app locally (php artisan serve)
 ROUTINE
 20 : DEPLOY: pull + composer + migrate + caches
 21 : DEPLOY + run one seeder class
@@ -54,6 +57,14 @@ DIAGNOSE
 33 : ARTISAN: run a command
 34 : CONFIG: environment summary (secrets hidden)
 35 : DISK: usage
+36 : OAUTH: check Google / nikniq.com config
+GAME
+60 : LEADERBOARD: top 20 (all time)
+61 : LEADERBOARD: top 20 this week
+62 : STATS: players and games
+63 : SCORES: list a player's scores (id or email)
+64 : SCORES: delete score id(s)  [confirms]
+65 : SCORES: wipe a player's scores  [confirms]
 DATABASE
 50 : MIGRATE: run pending migrations
 51 : MIGRATE: preview SQL (--pretend)
@@ -78,15 +89,23 @@ MENU
 else
   SELECTION="$1"
 fi
+SKIP_TESTS="${SKIP_TESTS:-}"
 PARAM2="${2:-}"
 
 case "$SELECTION" in
+  10) banner "TEST"; php artisan test ;;
+  11) banner "SERVE (Ctrl-C to stop)"; php artisan serve ;;
   20)
     banner "DEPLOY: $PROJECT"
     [ -n "$(git status --porcelain)" ] && { echo "⚠ Uncommitted local changes (will NOT deploy):"; git status --short; echo; }
     UNPUSHED=$(git log --oneline @{u}.. 2>/dev/null)
     [ -n "$UNPUSHED" ] && { echo "⚠ Unpushed commits (will NOT deploy):"; echo "$UNPUSHED"; confirm "Deploy anyway?"; }
     echo "Local HEAD: $(git log --oneline -1)"
+    if [ -z "$SKIP_TESTS" ]; then
+      echo "→ running tests locally first (SKIP_TESTS=1 to skip)"
+      php artisan test >/dev/null 2>&1 || { echo "✗ tests failing — fix them or run with SKIP_TESTS=1"; exit 1; }
+      echo "✓ tests pass"
+    fi
     remote_tty "./deploy.sh" && log_history "Deployed $PROJECT"
     ;;
   21)
@@ -125,6 +144,29 @@ case "$SELECTION" in
     remote "grep -oE '^[A-Z_]*(KEY|SECRET|TOKEN|PASSWORD)[A-Z_]*=' .env | tr -d '=' | sort"
     ;;
   35) banner "DISK"; remote "du -sh . ; du -sh */ 2>/dev/null | sort -rh | head -12" ;;
+  36) banner "OAUTH"; remote "php artisan frog:oauth-check" ;;
+  60) banner "LEADERBOARD: all time"; remote "php artisan frog:top 20" ;;
+  61) banner "LEADERBOARD: this week"; remote "php artisan frog:top 20 --period=week" ;;
+  62) banner "STATS"; remote "php artisan frog:stats" ;;
+  63)
+    banner "SCORES"
+    need_param "User id or email"
+    remote "php artisan frog:scores '$PARAM2'"
+    ;;
+  64)
+    banner "SCORES: delete"
+    need_param "Score id(s), space separated"
+    [[ "$PARAM2" =~ ^[0-9\ ]+$ ]] || { echo "Ids must be numbers."; exit 1; }
+    confirm "Delete score(s) $PARAM2?"
+    remote "php artisan frog:delete-score $PARAM2" && log_history "Deleted scores $PARAM2"
+    ;;
+  65)
+    banner "SCORES: wipe player"
+    need_param "User id or email"
+    remote "php artisan frog:scores '$PARAM2' 5"
+    confirm "Delete ALL scores for $PARAM2?"
+    remote "php artisan frog:wipe-user-scores '$PARAM2'" && log_history "Wiped scores for $PARAM2"
+    ;;
   40)
     banner "SEED"
     need_param "Seeder class"
