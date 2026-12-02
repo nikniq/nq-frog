@@ -4,7 +4,8 @@
 <div class="game">
     <div class="game-head">
         <div class="stats">
-            <span>Score <b id="score">0</b></span>
+            <span><i class="dot p1"></i>Score <b id="score">0</b></span>
+            <span id="p2stat" hidden><i class="dot p2"></i>P2 <b id="score2">0</b> · ♥ <b id="lives2">3</b></span>
             <span>Level <b id="level">1</b></span>
             <span>Lives <b id="lives">3</b></span>
             <span>Best <b id="best">{{ auth()->user()?->scores()->max('score') ?? 0 }}</b></span>
@@ -13,14 +14,18 @@
         <a href="{{ route('leaderboard') }}" class="small">Leaderboard →</a>
     </div>
 
-    <div class="board-wrap">
+    <div class="board-wrap stage">
         <canvas id="canvas" width="520" height="600" aria-label="Frogger game board"></canvas>
         <div id="overlay" class="overlay">
             <div class="panel">
                 <h2 id="ov-title">Frogger</h2>
                 <p id="ov-msg">Get all five frogs home. Arrow keys / WASD or swipe to hop. Catch the fly for +200!</p>
+                <p class="small muted">2 players on one keyboard: <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> = P1 (green), arrows = P2 (blue).</p>
                 @guest<p class="small"><a href="{{ route('login') }}">Log in</a> or <a href="{{ route('register') }}">sign up</a> to post your score on the leaderboard.</p>@endguest
-                <button type="button" class="btn" id="start">Start</button>
+                <div class="ov-actions">
+                    <button type="button" class="btn" id="start">1 Player</button>
+                    <button type="button" class="btn alt" id="start2">2 Players</button>
+                </div>
             </div>
         </div>
     </div>

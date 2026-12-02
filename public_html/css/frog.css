@@ -118,3 +118,22 @@ kbd { background: #e2e8f0; border-radius: 4px; padding: 1px 6px; font-size: .85e
 .tabs a { padding: 7px 14px; border-radius: 7px; text-decoration: none; color: var(--muted); font-weight: 600; font-size: .9rem; }
 .tabs a.active { background: #fff; color: var(--brand); }
 .mute { background: none; border: 0; font-size: 1.1rem; cursor: pointer; padding: 0; }
+
+/* modern game stage */
+.stage { padding: 10px; border-radius: 20px; background: linear-gradient(160deg, #1e1b4b, #0f172a 60%, #022c22); box-shadow: 0 20px 50px rgb(15 23 42 / .35), inset 0 1px 0 rgb(255 255 255 / .08); }
+.stage #canvas { border-radius: 12px; box-shadow: 0 0 0 1px rgb(255 255 255 / .06), 0 0 40px rgb(34 211 238 / .12); }
+.stage .overlay { inset: 10px; border-radius: 12px; background: rgb(2 6 23 / .55); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
+.stage .overlay .panel { background: rgb(15 23 42 / .75); color: #e2e8f0; border: 1px solid rgb(255 255 255 / .1); box-shadow: 0 20px 60px rgb(0 0 0 / .5); }
+.stage .overlay h2 { margin-top: 0; background: linear-gradient(90deg, #4ade80, #22d3ee); -webkit-background-clip: text; background-clip: text; color: transparent; font-size: 1.8rem; }
+.stage .overlay .muted { color: #94a3b8; }
+.stage .overlay a { color: #67e8f9; }
+.stage .overlay kbd { background: rgb(255 255 255 / .1); color: #e2e8f0; }
+.ov-actions { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; }
+.ov-actions .btn { background: linear-gradient(135deg, #22c55e, #16a34a); box-shadow: 0 6px 20px rgb(34 197 94 / .35); }
+.ov-actions .btn.alt { background: linear-gradient(135deg, #38bdf8, #0284c7); box-shadow: 0 6px 20px rgb(56 189 248 / .35); }
+.ov-actions .btn[hidden] { display: none; }
+.stats { background: #fff; padding: 8px 14px; border-radius: 999px; box-shadow: 0 2px 10px rgb(15 23 42 / .06); flex-wrap: wrap; }
+.dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; vertical-align: middle; }
+.dot.p1 { background: #4ade80; box-shadow: 0 0 6px #4ade80; }
+.dot.p2 { background: #38bdf8; box-shadow: 0 0 6px #38bdf8; }
+.dpad button { border-radius: 16px; background: linear-gradient(180deg, #fff, #f1f5f9); }

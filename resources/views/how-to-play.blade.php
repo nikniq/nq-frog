@@ -7,6 +7,7 @@
     <h2>Controls</h2>
     <ul>
         <li>Arrow keys or <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> to hop. <kbd>P</kbd> pauses, <kbd>M</kbd> mutes.</li>
+        <li><b>2 players:</b> both frogs play at once on one keyboard — <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> for Player 1 (green), arrow keys for Player 2 (blue). Each has their own score, lives and timer; you share the home bays, so race for them. Highest score when both are out wins. Two-player games are not posted to the leaderboard.</li>
         <li>On phones, swipe on the board or use the on-screen pad.</li>
     </ul>
     <h2>Scoring</h2>
