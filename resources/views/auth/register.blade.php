@@ -12,7 +12,7 @@
         @error('name')<p class="error">{{ $message }}</p>@enderror
         <label>Email <input type="email" name="email" value="{{ old('email') }}" required autocomplete="email"></label>
         @error('email')<p class="error">{{ $message }}</p>@enderror
-        <p class="small muted">No password needed — we'll email you a link to confirm your address and sign in. You can add a password later.</p>
+        <p class="small muted">No password needed — we'll email you a link and a 6-digit code to confirm your address.</p>
         <button class="btn big">Email me a sign-up link</button>
     </form>
 </div>

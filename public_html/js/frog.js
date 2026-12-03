@@ -47,6 +47,18 @@
 
     let state, lanes, players = [], mode = 1, last = 0, running = false, paused = false;
     let pops = [], parts = [], rings = [], banner = null, shake = 0, flash = 0, attract = true;
+    let rain = [], lightning = 0;
+
+    // Power-ups that appear on the map. dur = seconds the effect lasts (0 = instant).
+    const POWERUPS = {
+        shield: { icon: '🛡️', color: '#38bdf8', dur: 0, label: 'SHIELD' },
+        slow:   { icon: '⏱️', color: '#a78bfa', dur: 6, label: 'SLOW-MO' },
+        double: { icon: '✨', color: '#fde047', dur: 10, label: '2× POINTS' },
+        life:   { icon: '❤️', color: '#fb7185', dur: 0, label: '+1 LIFE' },
+    };
+    const THEMES = ['dusk', 'night', 'rain'];
+    const theme = () => THEMES[(state.level - 1) % THEMES.length];
+    const EGGS_FOR_LIFE = 5;
     let muted = localStorage.getItem('frog-muted') === '1';
 
     // ---- sound: tiny WebAudio blips, no assets.
@@ -62,6 +74,10 @@
             splash: [[300, 0.3, 'sine', 0.12]],
             level: [[523, 0.1, 'square', 0.06], [659, 0.1, 'square', 0.06], [784, 0.1, 'square', 0.06], [1047, 0.2, 'square', 0.06]],
             over: [[392, 0.2, 'triangle', 0.1], [330, 0.2, 'triangle', 0.1], [262, 0.4, 'triangle', 0.1]],
+            egg: [[880, 0.05, 'sine', 0.08], [1320, 0.08, 'sine', 0.08]],
+            power: [[440, 0.06, 'square', 0.05], [660, 0.06, 'square', 0.05], [990, 0.1, 'square', 0.05]],
+            shield: [[200, 0.15, 'triangle', 0.12], [400, 0.15, 'triangle', 0.08]],
+            thunder: [[60, 0.6, 'sawtooth', 0.08]],
         }[kind];
         let t = actx.currentTime;
         for (const [f, d, type, vol] of tones) {
@@ -86,11 +102,16 @@
     // ---- setup
     function newGame(m) {
         mode = m;
-        state = { level: 1, homes: [null, null, null, null, null], started: performance.now(), fly: null, flyTimer: 4 };
-        players = PLAYERS.slice(0, mode).map((p, i) => ({ ...p, idx: i, score: 0, lives: 3, frog: null }));
+        state = { level: 1, homes: [null, null, null, null, null], started: performance.now(), fly: null, flyTimer: 4,
+            pickups: [], puTimer: 6, slow: 0, snake: null };
+        // Debug builds only (APP_DEBUG): ?level=N starts on a later level to preview scenes.
+        const dbgLevel = window.FROG.debug ? parseInt(new URLSearchParams(location.search).get('level'), 10) : 0;
+        if (dbgLevel > 1) state.level = dbgLevel;
+        players = PLAYERS.slice(0, mode).map((p, i) => ({ ...p, idx: i, score: 0, lives: 3, frog: null,
+            shield: false, double: 0, invuln: 0, eggs: 0, combo: 0 }));
         if (mode === 1) players[0].col = 6;
         pops = []; parts = []; rings = []; shake = 0; flash = 0;
-        banner = { text: mode === 2 ? '2 Players · Level 1' : 'Level 1', t: 1.6 };
+        banner = { text: (mode === 2 ? '2 Players · ' : '') + `Level ${state.level}`, t: 1.6 };
         buildLevel();
         players.forEach(resetFrog);
         hud();
@@ -103,9 +124,16 @@
             const span = l.len + l.gap;
             const count = Math.ceil(COLS / span) + 1;
             const offset = Math.random() * span;
-            for (let i = 0; i < count; i++) items.push({ x: (i * span + offset) * T, w: l.len * T, phase: Math.random() * 6 });
+            for (let i = 0; i < count; i++) items.push({ x: (i * span + offset) * T, w: l.len * T, phase: Math.random() * 6,
+                // From level 3, every other long log is a crocodile: ride its back, avoid its jaws.
+                croc: l.kind === 'log' && l.len >= 5 && state.level >= 3 && i % 2 === 1 });
             return { ...l, speed: l.speed * mult * T, items, total: count * span * T };
         });
+        // From level 2 a snake patrols the median.
+        state.snake = state.level >= 2 ? { x: Math.random() * (W - 2 * T), dir: 1, speed: (0.9 + state.level * 0.1) * T } : null;
+        // Fresh eggs to rescue each level.
+        state.pickups = state.pickups.filter(pk => pk.kind !== 'egg' && !pk.item);
+        for (let i = 0; i < 3; i++) spawnPickup('egg');
     }
 
     function resetFrog(p) {
@@ -131,6 +159,63 @@
         }
     }
 
+    // ---- pickups: eggs and power-ups. River pickups ride on a log; others sit on a tile.
+    function spawnPickup(kind) {
+        const rows = kind === 'egg' ? [1, 3, 4, 6, 7, 8, 9, 10, 11] : [3, 4, 6, 8, 9, 10];
+        for (let tries = 0; tries < 20; tries++) {
+            const row = rows[Math.floor(Math.random() * rows.length)];
+            const pk = { kind, row, ttl: kind === 'egg' ? Infinity : 9, born: performance.now() / 1000 };
+            if (row >= 1 && row <= 5) {
+                const lane = lanes.find(l => l.row === row);
+                const logs = lane.items.filter(it => !it.croc);
+                if (!logs.length) continue;
+                pk.lane = lane; pk.item = logs[Math.floor(Math.random() * logs.length)];
+                pk.off = T * (0.5 + Math.floor(Math.random() * (pk.item.w / T - 1)));
+            } else {
+                pk.col = 1 + Math.floor(Math.random() * (COLS - 2));
+                if (state.pickups.some(o => o.row === row && o.col === pk.col)) continue;
+            }
+            state.pickups.push(pk);
+            return;
+        }
+    }
+    const pickupX = pk => (pk.item ? pk.item.x + pk.off : pk.col * T + T / 2);
+
+    function addPoints(p, n, x, y, color) {
+        const total = n * (p.double > 0 ? 2 : 1);
+        p.score += total;
+        if (x !== undefined) pop('+' + total, x, y, color || p.color);
+        return total;
+    }
+
+    function collect(p) {
+        const f = p.frog, cx = f.x + T / 2;
+        for (const pk of [...state.pickups]) {
+            if (pk.row !== f.row || Math.abs(pickupX(pk) - cx) > T * 0.6) continue;
+            state.pickups.splice(state.pickups.indexOf(pk), 1);
+            const px = pickupX(pk), py = pk.row * T;
+            ring(px, py + T / 2, pk.kind === 'egg' ? '253 224 71' : hexRgb(POWERUPS[pk.kind].color));
+            if (pk.kind === 'egg') {
+                p.eggs++;
+                addPoints(p, 100, px, py, '#fde047');
+                sfx('egg');
+                if (p.eggs % EGGS_FOR_LIFE === 0) { p.lives = Math.min(7, p.lives + 1); pop('5 EGGS! +1 LIFE', px, py - 18, '#fb7185'); sfx('level'); }
+                continue;
+            }
+            const def = POWERUPS[pk.kind];
+            if (pk.kind === 'shield') p.shield = true;
+            if (pk.kind === 'slow') state.slow = def.dur;
+            if (pk.kind === 'double') p.double = def.dur;
+            if (pk.kind === 'life') p.lives = Math.min(7, p.lives + 1);
+            pop(def.label, px, py - 4, def.color);
+            sfx('power');
+        }
+        hud();
+    }
+
+    function ring(x, y, c) { rings.push({ x, y, t: 0.5, c, r0: 14 }); }
+    function hexRgb(h) { const n = parseInt(h.slice(1), 16); return `${n >> 16} ${(n >> 8) & 255} ${n & 255}`; }
+
     // ---- input
     function hop(p, d) {
         const f = p?.frog;
@@ -145,7 +230,7 @@
         if (f.row >= 6) f.x = Math.round(f.x / T) * T;
         sfx('hop', p.idx ? 1.25 : 1);
         f.land = true;
-        if (f.row < f.furthest) { f.furthest = f.row; p.score += 10; hud(); }
+        if (f.row < f.furthest) { f.furthest = f.row; addPoints(p, 10); hud(); }
         if (f.row === 0) reachTop(p);
     }
     addEventListener('keydown', e => {
@@ -185,7 +270,26 @@
         else { ov.hidden = true; last = performance.now(); }
     }
 
+    // Share box on the game-over screen, filled in with the final score.
+    const shareBox = document.querySelector('.overlay .share');
+    function showShare(text) {
+        if (!shareBox) return;
+        const u = encodeURIComponent(shareBox.dataset.url), q = encodeURIComponent(text);
+        shareBox.dataset.text = text;
+        const links = {
+            x: `https://twitter.com/intent/tweet?text=${q}&url=${u}`,
+            fb: `https://www.facebook.com/sharer/sharer.php?u=${u}`,
+            wa: `https://wa.me/?text=${q}%20${u}`,
+            rd: `https://www.reddit.com/submit?url=${u}&title=${q}`,
+            li: `https://www.linkedin.com/sharing/share-offsite/?url=${u}`,
+            tg: `https://t.me/share/url?url=${u}&text=${q}`,
+        };
+        for (const [k, href] of Object.entries(links)) { const a = shareBox.querySelector('.sbtn.' + k); if (a) a.href = href; }
+        shareBox.hidden = false;
+    }
+
     function showOverlay(title, msg, btn, offerTwo = true) {
+        if (shareBox) shareBox.hidden = true;
         ovTitle.textContent = title;
         ovMsg.textContent = msg;
         startBtn.hidden = !btn;
@@ -214,18 +318,20 @@
         const f = p.frog, b = bayAt(f.x);
         if (b < 0 || state.homes[b] !== null) return die(p, b < 0 ? 'Missed the bay!' : 'Bay taken!');
         state.homes[b] = p.idx;
-        let pts = 50 + Math.floor(f.timer) * 2;
-        if (state.fly === b) { pts += 200; state.fly = null; sfx('fly'); pop('+200 FLY!', bayCentre(b), T * 1.6, '#f0abfc'); }
+        p.combo++;
+        const mult = Math.min(4, p.combo);
+        let pts = (50 + Math.floor(f.timer) * 2) * mult;
+        if (state.fly === b) { pts += 200; state.fly = null; sfx('fly'); pop('+FLY!', bayCentre(b), T * 1.9, '#f0abfc'); }
         else sfx('home');
-        p.score += pts;
-        pop('+' + pts, bayCentre(b), T * 1.1, p.color);
+        addPoints(p, pts, bayCentre(b), T * 1.1);
+        if (mult > 1) pop(`×${mult} COMBO`, bayCentre(b), T * 1.5, '#fb923c');
         if (state.homes.every(h => h !== null)) {
             p.score += 1000;
             state.level++;
             state.homes = state.homes.map(() => null);
             state.fly = null;
             buildLevel();
-            banner = { text: `Level ${state.level}`, sub: mode === 2 ? `+1000 ${p.name}` : '+1000', t: 1.8 };
+            banner = { text: `Level ${state.level}`, sub: { dusk: '🌆', night: '🌙', rain: '🌧️' }[theme()] + (mode === 2 ? ` +1000 ${p.name}` : ' +1000'), t: 2 };
             sfx('level');
             players.forEach(q => { if (q !== p && q.lives > 0 && !q.frog.dying) resetFrog(q); });
         }
@@ -235,7 +341,19 @@
 
     function die(p, reason) {
         const f = p.frog;
-        if (f.dying) return;
+        if (f.dying || p.invuln > 0) return;
+        if (p.shield && reason !== 'Out of time!' && reason !== 'Bay taken!' && reason !== 'Missed the bay!') {
+            // The shield absorbs one hit: a short burst of invulnerability, and back to safe ground.
+            p.shield = false; p.invuln = 1.5;
+            if (f.row >= 1 && f.row <= 5) { f.row = 6; f.x = Math.round(f.x / T) * T; f.x = Math.max(0, Math.min(W - T, f.x)); }
+            if (f.row === 0) { f.row = 1; }
+            ring(f.x + T / 2, f.row * T + T / 2, '56 189 248');
+            pop('SHIELD!', f.x + T / 2, f.row * T, '#38bdf8');
+            sfx('shield');
+            hud();
+            return;
+        }
+        p.combo = 0;
         f.dying = 1;
         f.reason = reason;
         f.hop = 0;
@@ -258,11 +376,13 @@
         if (mode === 2) {
             const [a, b] = players;
             const verdict = a.score === b.score ? "It's a draw!" : `${a.score > b.score ? 'P1' : 'P2'} wins!`;
-            return showOverlay(verdict, `P1 ${a.score} · P2 ${b.score} — reached level ${state.level}. Two-player games aren't posted to the leaderboard.`, 'Play 1 player', true);
+            showOverlay(verdict, `P1 ${a.score} · P2 ${b.score} — reached level ${state.level}. Two-player games aren't posted to the leaderboard.`, 'Play 1 player', true);
+            return showShare(`We just went head-to-head in NQ Frog 🐸 ${verdict} (${a.score} vs ${b.score}). Your turn:`);
         }
         const s = players[0].score;
         const msg = `Final score ${s} — reached level ${state.level}.`;
         showOverlay('Game over', msg, 'Play again', true);
+        showShare(`I scored ${s} and reached level ${state.level} in NQ Frog 🐸 Can you beat me?`);
         if (window.FROG.authed && s > 0) {
             fetch(window.FROG.scoreUrl, {
                 method: 'POST',
@@ -276,9 +396,33 @@
     }
 
     function update(dt) {
+        state.slow = Math.max(0, state.slow - dt);
+        const flow = state.slow > 0 ? 0.45 : 1;
+        for (const p of players) { p.double = Math.max(0, p.double - dt); p.invuln = Math.max(0, p.invuln - dt); }
+        if (state.snake) {
+            const sn = state.snake;
+            sn.x += sn.dir * sn.speed * dt * flow;
+            if (sn.x < 0 || sn.x > W - 2 * T) { sn.dir *= -1; sn.x = Math.max(0, Math.min(W - 2 * T, sn.x)); }
+        }
+        // Power-ups pop up every so often and expire if nobody grabs them.
+        if (running && (state.puTimer -= dt) <= 0) {
+            const kinds = Object.keys(POWERUPS).filter(k => k !== 'life' || Math.random() < 0.35);
+            spawnPickup(kinds[Math.floor(Math.random() * kinds.length)]);
+            state.puTimer = 7 + Math.random() * 6;
+        }
+        const now = performance.now() / 1000;
+        state.pickups = state.pickups.filter(pk => now - pk.born < pk.ttl && (!pk.item || (pk.item.x + pk.off > -T && pk.item.x + pk.off < W + T)) || pk.kind === 'egg');
+        // Eggs that drift off-screen on a log are re-placed elsewhere.
+        for (const pk of state.pickups) if (pk.item && (pk.item.x + pk.off < -T || pk.item.x + pk.off > W + T)) { pk.item = null; pk.lane = null; pk.row = 6 + Math.floor(Math.random() * 6); pk.col = 1 + Math.floor(Math.random() * (COLS - 2)); }
+        if (state.level && theme() === 'rain') {
+            while (rain.length < 140) rain.push({ x: Math.random() * (W + 100), y: Math.random() * 13 * T, v: 500 + Math.random() * 300 });
+            for (const d of rain) { d.y += d.v * dt; d.x -= d.v * 0.25 * dt; if (d.y > 13 * T) { d.y = -10; d.x = Math.random() * (W + 100); } }
+            lightning = Math.max(0, lightning - dt);
+            if (Math.random() < dt / 9) { lightning = 0.35; sfx('thunder'); }
+        } else if (rain.length) rain = [];
         for (const l of lanes) {
             for (const it of l.items) {
-                it.x += l.speed * dt;
+                it.x += l.speed * dt * flow;
                 if (l.speed > 0 && it.x > W) it.x -= l.total;
                 if (l.speed < 0 && it.x + it.w < 0) it.x += l.total;
             }
@@ -316,6 +460,9 @@
         f.timer -= dt;
         if (f.timer <= 0) return die(p, 'Out of time!');
         if (f.hop > 0) return; // mid-air: can't be hit or drown
+        collect(p);
+        if (p.invuln > 0) { if (f.row >= 1 && f.row <= 5) { const ln = lanes.find(l => l.row === f.row); f.x += ln.speed * dt * (state.slow > 0 ? 0.45 : 1); f.x = Math.max(0, Math.min(W - T, f.x)); } return; }
+        if (state.snake && f.row === 6 && f.x + T - 8 > state.snake.x + 4 && f.x + 8 < state.snake.x + 2 * T - 4) return die(p, 'Snake bite!');
 
         const lane = lanes.find(l => l.row === f.row);
         const fl = f.x + 8, fr = f.x + T - 8;
@@ -325,13 +472,15 @@
             const centre = f.x + T / 2;
             const ride = lane.items.find(it => centre > it.x && centre < it.x + it.w && !(lane.dive && submerged(it)));
             if (!ride) return die(p, 'Splash!');
-            f.x += lane.speed * dt;
+            if (ride.croc && mouthOpen(ride) && Math.abs(centre - (lane.speed > 0 ? ride.x + ride.w - T / 2 : ride.x + T / 2)) < T * 0.6) return die(p, 'Chomp!');
+            f.x += lane.speed * dt * (state.slow > 0 ? 0.45 : 1);
             if (f.x < -T / 2 || f.x > W - T / 2) die(p, 'Swept away!');
         }
     }
 
     // Diving turtles cycle underwater; each group has its own phase.
     function submerged(it) { return (performance.now() / 1000 + it.phase) % 6 > 4.6; }
+    function mouthOpen(it) { return (performance.now() / 1000 + it.phase) % 3 > 1.8; }
 
     function burst(x, y, water, color) {
         for (let i = 0; i < 26; i++) {
@@ -607,7 +756,7 @@
             const y = l.row * T;
             for (const it of l.items) {
                 if (it.x > W + 60 || it.x + it.w < -60) continue;
-                if (l.kind === 'log') drawLog(it.x, y, it.w);
+                if (l.kind === 'log') it.croc ? drawCroc(it, y, l.speed > 0) : drawLog(it.x, y, it.w);
                 else if (l.kind === 'turtle') {
                     ctx.globalAlpha = l.dive && submerged(it) ? 0.22 : 1;
                     for (let k = 0; k < it.w / T; k++) drawTurtle(it.x + k * T + T / 2, y + T / 2, l.speed > 0, t + k);
@@ -615,6 +764,9 @@
                 } else drawVehicle(l, it, y);
             }
         }
+
+        if (state.snake) drawSnake(state.snake, t);
+        drawPickups(t);
 
         // landing ripples / dust rings
         for (const r of rings) {
@@ -651,7 +803,16 @@
             const lift = Math.sin(k * Math.PI);
             ctx.fillStyle = 'rgb(2 6 23 / .35)'; ctx.beginPath(); ctx.ellipse(fx + T / 2 + 2, fy + T / 2 + 6, 13 - lift * 3, 9 - lift * 2, 0, 0, 7); ctx.fill();
             const sc = 1 + lift * 0.25 - (f.squash > 0 ? Math.sin((f.squash / 0.12) * Math.PI) * 0.1 : 0);
-            drawFrog(fx - (sc - 1) * T / 2, fy - (sc - 1) * T / 2 - lift * 6, f.dir, p, sc, lift > 0, 14);
+            if (p.invuln > 0 && Math.sin(t * 40) > 0) ctx.globalAlpha = 0.35;
+            drawFrog(fx - (sc - 1) * T / 2, fy - (sc - 1) * T / 2 - lift * 6, f.dir, p, sc, lift > 0, p.double > 0 ? 26 : 14);
+            ctx.globalAlpha = 1;
+            if (p.shield) {
+                const cx = fx + T / 2, cy = fy + T / 2 - lift * 6, rr = 23 + Math.sin(t * 5) * 1.5;
+                const g = ctx.createRadialGradient(cx, cy, rr * 0.6, cx, cy, rr);
+                g.addColorStop(0, 'rgb(56 189 248 / 0)'); g.addColorStop(1, 'rgb(56 189 248 / .45)');
+                ctx.fillStyle = g; ctx.beginPath(); ctx.arc(cx, cy, rr, 0, 7); ctx.fill();
+                ctx.strokeStyle = 'rgb(186 230 253 / .7)'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(cx, cy, rr, t * 2, t * 2 + 4.5); ctx.stroke();
+            }
             if (mode === 2) { ctx.font = '800 10px Inter, sans-serif'; ctx.textAlign = 'center'; ctx.fillStyle = p.light; ctx.fillText(p.name, fx + T / 2, fy - 2 - lift * 6); }
         }
 
@@ -660,6 +821,7 @@
         for (const p of parts) { ctx.globalAlpha = Math.min(1, p.t * 2); ctx.fillStyle = p.c; ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, 7); ctx.fill(); }
         ctx.restore();
 
+        drawAtmosphere(t);
         ctx.drawImage(vignette, 0, 0, W, H);
 
         // score pop-ups
@@ -683,6 +845,105 @@
         drawHud(t);
     }
 
+    function drawCroc(it, y, right) {
+        const x = it.x, w = it.w, open = mouthOpen(it);
+        softShadow(x, y + 7, w, T - 14, 14);
+        const g = ctx.createLinearGradient(0, y + 6, 0, y + T - 6);
+        g.addColorStop(0, '#4d7c0f'); g.addColorStop(0.5, '#365314'); g.addColorStop(1, '#1a2e05');
+        ctx.fillStyle = g; round(x, y + 7, w, T - 14, 12);
+        // back scutes
+        ctx.fillStyle = '#65a30d';
+        for (let k = x + 14; k < x + w - 24; k += 12) { ctx.beginPath(); ctx.moveTo(k, y + T / 2 - 4); ctx.lineTo(k + 6, y + T / 2); ctx.lineTo(k, y + T / 2 + 4); ctx.fill(); }
+        // head with snapping jaws
+        const hx = right ? x + w - 4 : x + 4, d = right ? 1 : -1, gap = open ? 7 : 1;
+        ctx.fillStyle = '#3f6212';
+        ctx.beginPath(); ctx.moveTo(hx - d * 26, y + 9); ctx.lineTo(hx + d * 12, y + T / 2 - gap); ctx.lineTo(hx - d * 26, y + T / 2); ctx.fill();
+        ctx.beginPath(); ctx.moveTo(hx - d * 26, y + T - 9); ctx.lineTo(hx + d * 12, y + T / 2 + gap); ctx.lineTo(hx - d * 26, y + T / 2); ctx.fill();
+        if (open) { ctx.fillStyle = '#b91c1c'; ctx.beginPath(); ctx.moveTo(hx - d * 18, y + T / 2); ctx.lineTo(hx + d * 10, y + T / 2 - gap + 2); ctx.lineTo(hx + d * 10, y + T / 2 + gap - 2); ctx.fill(); }
+        glow('#facc15', 8); ctx.fillStyle = '#facc15';
+        ctx.beginPath(); ctx.arc(hx - d * 20, y + 12, 2.5, 0, 7); ctx.arc(hx - d * 20, y + T - 12, 2.5, 0, 7); ctx.fill(); noGlow();
+    }
+
+    function drawSnake(sn, t) {
+        const y = 6 * T + T / 2, len = 2 * T, segs = 14, head = sn.dir > 0 ? sn.x + len : sn.x;
+        ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+        for (const [wdt, col] of [[11, 'rgb(2 6 23 / .35)'], [9, '#a21caf'], [4, '#f0abfc']]) {
+            ctx.strokeStyle = col; ctx.lineWidth = wdt; ctx.beginPath();
+            for (let i = 0; i <= segs; i++) {
+                const sx = sn.x + (i / segs) * len, sy = y + Math.sin(t * 8 - i * 0.8 * sn.dir) * 6 + (col.startsWith('rgb') ? 3 : 0);
+                i ? ctx.lineTo(sx, sy) : ctx.moveTo(sx, sy);
+            }
+            ctx.stroke();
+        }
+        const hy = y + Math.sin(t * 8 - (sn.dir > 0 ? segs : 0) * 0.8 * sn.dir) * 6;
+        ctx.fillStyle = '#86198f'; ctx.beginPath(); ctx.ellipse(head, hy, 8, 6, 0, 0, 7); ctx.fill();
+        glow('#fde047', 6); ctx.fillStyle = '#fde047'; ctx.beginPath(); ctx.arc(head + sn.dir * 3, hy - 3, 1.6, 0, 7); ctx.arc(head + sn.dir * 3, hy + 3, 1.6, 0, 7); ctx.fill(); noGlow();
+        if (Math.sin(t * 6) > 0.3) { ctx.strokeStyle = '#f43f5e'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(head + sn.dir * 8, hy); ctx.lineTo(head + sn.dir * 15, hy - 2); ctx.moveTo(head + sn.dir * 8, hy); ctx.lineTo(head + sn.dir * 15, hy + 2); ctx.stroke(); }
+    }
+
+    function drawPickups(t) {
+        const now = t;
+        for (const pk of state.pickups) {
+            const x = pickupX(pk), y = pk.row * T + T / 2, bob = Math.sin(t * 3 + x) * 2.5;
+            const left = pk.ttl - (now - pk.born);
+            if (left < 2.5 && Math.sin(t * 20) > 0) continue; // blink before expiring
+            if (pk.kind === 'egg') {
+                ctx.fillStyle = 'rgb(2 6 23 / .3)'; ctx.beginPath(); ctx.ellipse(x + 2, y + 9, 8, 3.5, 0, 0, 7); ctx.fill();
+                glow('#fde047', 16);
+                const g = ctx.createRadialGradient(x - 3, y - 5 + bob, 1, x, y + bob, 11);
+                g.addColorStop(0, '#fffbeb'); g.addColorStop(0.5, '#fde047'); g.addColorStop(1, '#d97706');
+                ctx.fillStyle = g; ctx.beginPath(); ctx.ellipse(x, y + bob, 7.5, 10, 0, 0, 7); ctx.fill(); noGlow();
+                ctx.fillStyle = 'rgb(180 83 9 / .5)';
+                for (const [sx, sy] of [[-2, -3], [3, 1], [-1, 4]]) { ctx.beginPath(); ctx.arc(x + sx, y + sy + bob, 1.2, 0, 7); ctx.fill(); }
+                continue;
+            }
+            const def = POWERUPS[pk.kind], pulse = 1 + Math.sin(t * 6) * 0.06;
+            glow(def.color, 18);
+            const g = ctx.createRadialGradient(x - 4, y - 4 + bob, 2, x, y + bob, 15 * pulse);
+            g.addColorStop(0, 'rgb(255 255 255 / .55)'); g.addColorStop(1, def.color);
+            ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y + bob, 15 * pulse, 0, 7); ctx.fill(); noGlow();
+            ctx.strokeStyle = 'rgb(255 255 255 / .7)'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(x, y + bob, 15 * pulse, -t * 3, -t * 3 + 2); ctx.stroke();
+            ctx.font = '15px system-ui, "Apple Color Emoji", "Segoe UI Emoji", sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+            ctx.fillText(def.icon, x, y + bob + 1);
+            ctx.textBaseline = 'alphabetic';
+        }
+    }
+
+    // Per-level scene: dusk (as painted), night (dark, lit by headlights), rain (streaks + lightning).
+    function drawAtmosphere(t) {
+        const th = theme();
+        if (th === 'night' || th === 'rain') {
+            ctx.fillStyle = th === 'night' ? 'rgb(2 6 23 / .58)' : 'rgb(15 23 42 / .35)';
+            ctx.fillRect(-20, -20, W + 40, 13 * T + 20);
+            // Re-light what glows: headlights, frogs, power-ups, eggs.
+            ctx.save(); ctx.globalCompositeOperation = 'lighter';
+            for (const l of lanes) {
+                if (l.row < 7) continue;
+                for (const it of l.items) {
+                    if (it.x > W + 60 || it.x + it.w < -60) continue;
+                    const right = l.speed > 0, d = right ? 1 : -1, fx = right ? it.x + it.w - 3 : it.x + 3, cy = l.row * T + T / 2;
+                    const g = ctx.createRadialGradient(fx, cy, 0, fx, cy, 70);
+                    g.addColorStop(0, 'rgb(254 249 195 / .32)'); g.addColorStop(1, 'rgb(254 249 195 / 0)');
+                    ctx.fillStyle = g;
+                    ctx.beginPath(); ctx.moveTo(fx, cy - 8); ctx.lineTo(fx + d * 70, cy - 26); ctx.lineTo(fx + d * 70, cy + 26); ctx.lineTo(fx, cy + 8); ctx.closePath(); ctx.fill();
+                }
+            }
+            const halo = (x, y, rgb, r) => { const g = ctx.createRadialGradient(x, y, 0, x, y, r); g.addColorStop(0, `rgb(${rgb} / .3)`); g.addColorStop(1, `rgb(${rgb} / 0)`); ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fill(); };
+            for (const p of players) if (p.frog && !attract) halo(p.frog.x + T / 2, p.frog.row * T + T / 2, hexRgb(p.color), 50);
+            for (const pk of state.pickups) halo(pickupX(pk), pk.row * T + T / 2, pk.kind === 'egg' ? '253 224 71' : hexRgb(POWERUPS[pk.kind].color), 34);
+            ctx.restore();
+        }
+        if (th === 'rain') {
+            ctx.strokeStyle = 'rgb(186 230 253 / .35)'; ctx.lineWidth = 1; ctx.beginPath();
+            for (const d of rain) { ctx.moveTo(d.x, d.y); ctx.lineTo(d.x - 4, d.y + 14); }
+            ctx.stroke();
+            if (lightning > 0) { ctx.fillStyle = `rgb(224 242 254 / ${lightning * (Math.sin(t * 60) > 0 ? 0.9 : 0.4)})`; ctx.fillRect(-20, -20, W + 40, 13 * T + 20); }
+        }
+        if (state.slow > 0) {
+            ctx.fillStyle = `rgb(167 139 250 / ${0.12 + Math.sin(t * 4) * 0.04})`; ctx.fillRect(-20, -20, W + 40, 13 * T + 20);
+        }
+    }
+
     // HUD strip: one panel per player with lives and a time bar.
     function drawHud(t) {
         ctx.drawImage(bg, 0, 13 * T * DPR, W * DPR, (H - 13 * T) * DPR, 0, 13 * T, W, H - 13 * T);
@@ -691,7 +952,16 @@
             const x0 = i * pw + 10, y0 = 13 * T + 10, inner = pw - 20;
             ctx.fillStyle = 'rgb(255 255 255 / .05)'; round(x0 - 4, y0 - 4, inner + 8, 40, 10);
             ctx.font = '800 12px Inter, sans-serif'; ctx.textAlign = 'left'; ctx.fillStyle = p.color;
-            ctx.fillText(n > 1 ? `${p.name} ${p.score}` : 'TIME', x0 + 2, y0 + 14);
+            const label = n > 1 ? `${p.name} ${p.score}` : 'TIME';
+            ctx.fillText(label, x0 + 2, y0 + 14);
+            let ix = x0 + 10 + ctx.measureText(label).width;
+            ctx.font = '600 11px system-ui, "Apple Color Emoji", "Segoe UI Emoji", sans-serif';
+            const chip = (txt, col) => { ctx.fillStyle = col; ctx.fillText(txt, ix, y0 + 14); ix += ctx.measureText(txt).width + 8; };
+            chip(`🥚${p.eggs % EGGS_FOR_LIFE}/${EGGS_FOR_LIFE}`, '#fde047');
+            if (p.combo > 1) chip(`🔥×${Math.min(4, p.combo)}`, '#fb923c');
+            if (p.shield) chip('🛡️', '#38bdf8');
+            if (p.double > 0) chip(`✨${Math.ceil(p.double)}`, '#fde047');
+            if (state.slow > 0 && i === 0) chip(`⏱️${Math.ceil(state.slow)}`, '#a78bfa');
             for (let k = 0; k < Math.max(0, p.lives - (p.frog ? 1 : 0)); k++) drawFrog(x0 + inner - 18 - k * 20, y0 - 3, 'up', p, 0.5);
             const frac = p.frog ? Math.max(0, p.frog.timer / TIME_LIMIT) : 0;
             const bw = inner - 4, by = y0 + 22;
@@ -717,5 +987,6 @@
     // Initial attract frame.
     newGame(1);
     banner = null;
+    if (location.hash === '#two') start2Btn?.focus();
     requestAnimationFrame(t => { last = t; loop(t); });
 })();

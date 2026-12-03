@@ -6,16 +6,20 @@ use App\Models\User;
 use App\Notifications\EmailSignInLink;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Str;
-use Illuminate\Validation\Rules\Password;
 
 /**
- * Email accounts are passwordless to start: registering (or signing in without a
- * password) emails a signed link that verifies the address and signs the player in.
- * A password can be added later from the account page.
+ * Email accounts are passwordless: every sign-in (and every sign-up) is confirmed
+ * through the player's inbox. The email carries both a one-click signed link and a
+ * 6-digit code, so a player who reads mail on their phone can type the code into
+ * the device they are playing on. Either one verifies the address.
  */
 class AuthController extends Controller
 {
+    public const CODE_MINUTES = 15;
+    public const CODE_ATTEMPTS = 5;
+
     public function showLogin()
     {
         return view('auth.login');
@@ -23,28 +27,14 @@ class AuthController extends Controller
 
     public function login(Request $request)
     {
-        $data = $request->validate([
-            'email' => ['required', 'email'],
-            'password' => ['nullable', 'string'],
-        ]);
-        $email = Str::lower($data['email']);
-
-        if (filled($data['password'] ?? null)) {
-            if (Auth::attempt(['email' => $email, 'password' => $data['password']], $request->boolean('remember'))) {
-                $request->session()->regenerate();
-
-                return redirect()->intended(route('play'));
-            }
-
-            return back()->withErrors(['email' => 'These credentials do not match our records. Leave the password blank to get a sign-in link instead.'])->onlyInput('email');
-        }
+        $email = Str::lower($request->validate(['email' => ['required', 'email', 'max:255']])['email']);
 
         // Same response whether or not the address is registered, so emails can't be probed.
         if ($user = User::where('email', $email)->first()) {
-            $user->notify(new EmailSignInLink(newAccount: false));
+            $this->sendLink($user, newAccount: false);
         }
 
-        return redirect()->route('auth.check-email')->with('email', $email);
+        return $this->toCheckEmail($request, $email);
     }
 
     public function showRegister()
@@ -63,19 +53,19 @@ class AuthController extends Controller
         $user = User::where('email', $email)->first();
         if ($user && $user->email_verified_at) {
             // Already registered: just send a sign-in link rather than revealing the account exists.
-            $user->notify(new EmailSignInLink(newAccount: false));
+            $this->sendLink($user, newAccount: false);
         } else {
             $user ??= User::create(['name' => $data['name'], 'email' => $email]);
             $user->forceFill(['name' => $data['name']])->save();
-            $user->notify(new EmailSignInLink(newAccount: true));
+            $this->sendLink($user, newAccount: true);
         }
 
-        return redirect()->route('auth.check-email')->with('email', $email);
+        return $this->toCheckEmail($request, $email);
     }
 
-    public function checkEmail()
+    public function checkEmail(Request $request)
     {
-        return view('auth.check-email', ['email' => session('email')]);
+        return view('auth.check-email', ['email' => $request->session()->get('pending_email')]);
     }
 
     /** Target of the signed link: verifies the email and signs in. */
@@ -85,33 +75,57 @@ class AuthController extends Controller
             abort(403);
         }
 
-        if (! $user->email_verified_at) {
-            $user->forceFill(['email_verified_at' => now()])->save();
-        }
+        Cache::forget(self::codeKey($user->email));
 
-        Auth::login($user, true);
-        $request->session()->regenerate();
-
-        return redirect()->intended(route('play'))->with('status', 'You are signed in as '.$user->name.'.');
+        return $this->signIn($request, $user);
     }
 
-    public function showPassword()
+    /** The 6-digit code from the same email, typed on the check-email page. */
+    public function verifyCode(Request $request)
     {
-        return view('account.password', ['hasPassword' => filled($this->user()->password)]);
+        $code = preg_replace('/\D/', '', (string) $request->validate(['code' => ['required', 'string', 'max:12']])['code']);
+        $email = (string) $request->session()->get('pending_email');
+        $key = self::codeKey($email);
+        $entry = $email ? Cache::get($key) : null;
+
+        if (! $entry || $entry['attempts'] >= self::CODE_ATTEMPTS) {
+            Cache::forget($key);
+
+            return back()->withErrors(['code' => 'That code has expired. Request a new one below.']);
+        }
+        if (! hash_equals($entry['hash'], hash('sha256', $code))) {
+            $entry['attempts']++;
+            Cache::put($key, $entry, now()->addMinutes(self::CODE_MINUTES));
+            $left = self::CODE_ATTEMPTS - $entry['attempts'];
+
+            return back()->withErrors(['code' => "That code isn't right. {$left} attempt(s) left."]);
+        }
+
+        Cache::forget($key);
+        $user = User::where('email', $email)->firstOrFail();
+        $request->session()->forget('pending_email');
+
+        return $this->signIn($request, $user);
     }
 
-    public function updatePassword(Request $request)
+    public function showAccount(Request $request)
     {
-        $user = $this->user();
-        $rules = ['password' => ['required', 'confirmed', Password::min(8)]];
-        if (filled($user->password)) {
-            $rules['current_password'] = ['required', 'current_password'];
-        }
-        $request->validate($rules);
+        $user = $request->user();
 
-        $user->forceFill(['password' => $request->input('password')])->save();
+        return view('account.show', [
+            'user' => $user,
+            'best' => (int) $user->scores()->max('score'),
+            'games' => $user->scores()->count(),
+            'topLevel' => (int) $user->scores()->max('level'),
+        ]);
+    }
 
-        return redirect()->route('play')->with('status', 'Password saved. You can now sign in with it or with an email link.');
+    public function updateAccount(Request $request)
+    {
+        $data = $request->validate(['name' => ['required', 'string', 'max:50']]);
+        $request->user()->forceFill(['name' => trim($data['name'])])->save();
+
+        return redirect()->route('account')->with('status', 'Name updated — it shows on the leaderboard.');
     }
 
     public function logout(Request $request)
@@ -120,11 +134,44 @@ class AuthController extends Controller
         $request->session()->invalidate();
         $request->session()->regenerateToken();
 
-        return redirect()->route('play');
+        return redirect()->route('home');
     }
 
-    private function user(): User
+    /** Exposed for tests: generates the code that goes into the email. */
+    public static function issueCode(string $email): string
     {
-        return Auth::user();
+        $code = str_pad((string) random_int(0, 999999), 6, '0', STR_PAD_LEFT);
+        Cache::put(self::codeKey($email), ['hash' => hash('sha256', $code), 'attempts' => 0], now()->addMinutes(self::CODE_MINUTES));
+
+        return $code;
+    }
+
+    private static function codeKey(string $email): string
+    {
+        return 'login-code:'.sha1(Str::lower($email));
+    }
+
+    private function sendLink(User $user, bool $newAccount): void
+    {
+        $user->notify(new EmailSignInLink($newAccount, self::issueCode($user->email)));
+    }
+
+    private function toCheckEmail(Request $request, string $email)
+    {
+        $request->session()->put('pending_email', $email);
+
+        return redirect()->route('auth.check-email');
+    }
+
+    private function signIn(Request $request, User $user)
+    {
+        if (! $user->email_verified_at) {
+            $user->forceFill(['email_verified_at' => now()])->save();
+        }
+
+        Auth::login($user, true);
+        $request->session()->regenerate();
+
+        return redirect()->intended(route('play'))->with('status', 'You are signed in as '.$user->name.'.');
     }
 }

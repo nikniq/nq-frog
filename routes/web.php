@@ -7,7 +7,8 @@ use App\Http\Controllers\ScoreController;
 use Illuminate\Support\Facades\Route;
 
 // Playing never requires an account.
-Route::view('/', 'play')->name('play');
+Route::view('/', 'home')->name('home');
+Route::view('/play', 'play')->name('play');
 Route::view('/how-to-play', 'how-to-play')->name('rules');
 Route::get('/leaderboard', [ScoreController::class, 'index'])->name('leaderboard');
 
@@ -24,12 +25,13 @@ Route::middleware('guest')->group(function () {
 });
 
 Route::get('/check-email', [AuthController::class, 'checkEmail'])->name('auth.check-email');
+Route::post('/check-email', [AuthController::class, 'verifyCode'])->middleware('throttle:10,1')->name('auth.code');
 Route::get('/auth/email/{user}/{hash}', [AuthController::class, 'emailLink'])
     ->middleware(['signed', 'throttle:20,1'])->name('auth.email-link');
 
 Route::middleware('auth')->group(function () {
-    Route::get('/account/password', [AuthController::class, 'showPassword'])->name('account.password');
-    Route::post('/account/password', [AuthController::class, 'updatePassword'])->middleware('throttle:10,1');
+    Route::get('/account', [AuthController::class, 'showAccount'])->name('account');
+    Route::post('/account', [AuthController::class, 'updateAccount'])->middleware('throttle:10,1');
     Route::post('/scores', [ScoreController::class, 'store'])->middleware('throttle:30,1')->name('scores.store');
 });
 

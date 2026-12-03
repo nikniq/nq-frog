@@ -19,13 +19,14 @@
         <div id="overlay" class="overlay">
             <div class="panel">
                 <h2 id="ov-title">Frogger</h2>
-                <p id="ov-msg">Get all five frogs home. Arrow keys / WASD or swipe to hop. Catch the fly for +200!</p>
+                <p id="ov-msg">Get all five frogs home. Grab power-ups, rescue golden eggs, chain bays for combos. Arrow keys / WASD or swipe to hop.</p>
                 <p class="small muted">2 players on one keyboard: <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> = P1 (green), arrows = P2 (blue).</p>
                 @guest<p class="small"><a href="{{ route('login') }}">Log in</a> or <a href="{{ route('register') }}">sign up</a> to post your score on the leaderboard.</p>@endguest
                 <div class="ov-actions">
                     <button type="button" class="btn" id="start">1 Player</button>
                     <button type="button" class="btn alt" id="start2">2 Players</button>
                 </div>
+                @include('partials.share', ['url' => route('home'), 'hidden' => true])
             </div>
         </div>
     </div>
@@ -44,6 +45,7 @@
     window.FROG = {
         authed: @json(auth()->check()),
         scoreUrl: @json(route('scores.store')),
+        debug: @json((bool) config('app.debug')),
     };
     // Guests keep their best score in this browser.
     if (!window.FROG.authed) document.getElementById('best').textContent = localStorage.getItem('frog-best') || 0;

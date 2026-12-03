@@ -34,7 +34,7 @@ class ScoreTest extends TestCase
 
     public function test_pages_render(): void
     {
-        foreach (['/', '/how-to-play', '/leaderboard', '/login', '/register'] as $url) {
+        foreach (['/', '/play', '/how-to-play', '/leaderboard', '/login', '/register'] as $url) {
             $this->get($url)->assertOk();
         }
     }

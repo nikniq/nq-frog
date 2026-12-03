@@ -10,10 +10,8 @@
         @include('auth._oauth')
         <label>Email <input type="email" name="email" value="{{ old('email') }}" required autofocus autocomplete="email"></label>
         @error('email')<p class="error">{{ $message }}</p>@enderror
-        <label>Password <span class="muted">(optional)</span> <input type="password" name="password" autocomplete="current-password"></label>
-        <p class="small muted">Leave the password blank and we'll email you a sign-in link.</p>
-        <label class="check"><input type="checkbox" name="remember"> Remember me</label>
-        <button class="btn big">Continue</button>
+        <p class="small muted">No passwords — we'll email you a sign-in link and a 6-digit code to confirm it's you.</p>
+        <button class="btn big">Email me a sign-in link</button>
     </form>
 </div>
 @endsection
